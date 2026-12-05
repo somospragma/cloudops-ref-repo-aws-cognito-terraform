@@ -1,6 +1,6 @@
 resource "aws_cognito_user_pool" "pool" {
   provider = aws.project
-  for_each = var.user_pools
+  for_each = local.managed_user_pools
 
   name                     = each.value.name
   alias_attributes         = each.value.alias_attributes
@@ -87,7 +87,7 @@ resource "aws_cognito_user_pool_client" "client" {
 
 resource "aws_cognito_user_pool_domain" "domain" {
   provider = aws.project
-  for_each = var.user_pools
+  for_each = local.managed_user_pools
 
   domain          = each.value.domain
   user_pool_id    = aws_cognito_user_pool.pool[each.key].id

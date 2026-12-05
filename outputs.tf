@@ -1,10 +1,10 @@
 output "user_pool_ids" {
-  description = "IDs de los Cognito User Pools creados"
-  value       = { for k, pool in aws_cognito_user_pool.pool : k => pool.id }
+  description = "IDs de los Cognito User Pools de cada entrada: los creados por el módulo y los recibidos en existing_user_pool_id"
+  value       = local.user_pool_ids
 }
 
 output "user_pool_domains" {
-  description = "Dominio configurado para cada User Pool"
+  description = "Dominio configurado para cada User Pool creado por el módulo (las entradas con existing_user_pool_id no aparecen)"
   value       = { for k, domain in aws_cognito_user_pool_domain.domain : k => domain.domain }
 }
 
@@ -30,6 +30,6 @@ output "resource_server_ids" {
 }
 
 output "user_pool_arns" {
-  description = "ARNs de los Cognito User Pools creados"
+  description = "ARNs de los Cognito User Pools creados por el módulo (las entradas con existing_user_pool_id no aparecen)"
   value       = { for k, pool in aws_cognito_user_pool.pool : k => pool.arn }
 }
