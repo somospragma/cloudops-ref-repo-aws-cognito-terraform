@@ -3,17 +3,18 @@
 variable "user_pools" {
   description = "Mapa de configuraciones para cada Cognito User Pool, con clientes, dominio y (opcionalmente) proveedores de identidad"
   type = map(object({
-    name                     = string
-    alias_attributes         = list(string)
-    auto_verified_attributes = list(string)
-    password_policy = object({
+    existing_user_pool_id    = optional(string, null)       # ID de un User Pool que ya existe (no lo gestiona este módulo). Si se define, no se crean el pool ni el dominio y los clientes, resource servers e identity providers de esta entrada se crean sobre ese pool
+    name                     = optional(string, null)       # Obligatorio si no se define existing_user_pool_id
+    alias_attributes         = optional(list(string), null) # Opcional; con existing_user_pool_id no se admite
+    auto_verified_attributes = optional(list(string), null) # Opcional; con existing_user_pool_id no se admite
+    password_policy = optional(object({                     # Obligatorio si no se define existing_user_pool_id
       minimum_length    = number
       require_lowercase = bool
       require_numbers   = bool
       require_symbols   = bool
       require_uppercase = bool
-    })
-    domain          = string                 # Dominio para el User Pool (único por pool)
+    }), null)
+    domain          = optional(string, null) # Dominio para el User Pool (único por pool). Obligatorio si no se define existing_user_pool_id
     certificate_arn = optional(string, null) # ARN del certificado (si se usa dominio personalizado; null para dominio predeterminado)
     clients = map(object({
       name                                 = string
@@ -53,6 +54,12 @@ variable "user_pools" {
         scope_description = string
       })), {})
     })), {})
+    user_groups = optional(map(object({
+      name        = string                 # Nombre del grupo (único dentro del pool)
+      description = optional(string, null) # Descripción del grupo
+      precedence  = optional(number, null) # Precedencia (entero >= 0); menor valor = mayor prioridad
+      role_arn    = optional(string, null) # ARN de un rol IAM existente asociado al grupo (el módulo no crea roles)
+    })), {})                               # Valor por defecto: mapa vacío (no se crean grupos). Funciona también con existing_user_pool_id
     admin_create_user_config = optional(object({
       allow_admin_create_user_only = optional(bool, false) # true: solo administradores pueden crear usuarios (deshabilita auto-registro)
     }), null)
@@ -77,4 +84,52 @@ variable "user_pools" {
     }), null)                 # Configuración avanzada para personalizar access token (requiere plan Essentials o Plus)
   }))
   default = {}
+
+  validation {
+    condition = length([
+      for k, p in var.user_pools : k
+      if p.existing_user_pool_id == null ? (
+        p.name == null || p.password_policy == null || p.domain == null
+      ) : false
+    ]) == 0
+    error_message = "Cada entrada de user_pools sin existing_user_pool_id debe definir name, password_policy y domain."
+  }
+
+  validation {
+    condition = length([
+      for k, p in var.user_pools : k
+      if p.existing_user_pool_id == null ? false : (
+        p.name != null || p.alias_attributes != null || p.auto_verified_attributes != null || p.password_policy != null ||
+        p.domain != null || p.certificate_arn != null || p.admin_create_user_config != null ||
+        p.user_attribute_update_settings != null || p.lambda_config != null || p.pre_token_generation_config != null
+      )
+    ]) == 0
+    error_message = "Una entrada de user_pools con existing_user_pool_id no crea el pool ni el dominio: no admite name, alias_attributes, auto_verified_attributes, password_policy, domain, certificate_arn, admin_create_user_config, user_attribute_update_settings, lambda_config ni pre_token_generation_config (se ignorarían en silencio)."
+  }
+
+  validation {
+    condition = length([
+      for k, p in var.user_pools : k
+      if p.existing_user_pool_id == null ? false : !can(regex("^[\\w-]+_[0-9a-zA-Z]+$", p.existing_user_pool_id))
+    ]) == 0
+    error_message = "existing_user_pool_id debe tener el formato de un ID de User Pool de Cognito (por ejemplo, us-east-1_AbCdEf123)."
+  }
+
+  validation {
+    condition = length(flatten([
+      for pool_key, pool in var.user_pools : [
+        for group_key, group in pool.user_groups : "${pool_key}/${group_key}"
+        if group.precedence == null ? false : (group.precedence < 0 || floor(group.precedence) != group.precedence)
+      ]
+    ])) == 0
+    error_message = "user_groups[*].precedence debe ser un entero mayor o igual a 0."
+  }
+
+  validation {
+    condition = length([
+      for pool_key, pool in var.user_pools : pool_key
+      if length(distinct([for group in values(pool.user_groups) : group.name])) != length(pool.user_groups)
+    ]) == 0
+    error_message = "Los nombres (name) de user_groups deben ser únicos dentro de cada User Pool."
+  }
 }
