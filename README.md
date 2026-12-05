@@ -9,10 +9,12 @@ Este módulo de Terraform permite la creación de múltiples **Cognito User Pool
 ## Características
 
 - **Múltiples User Pools:** Permite crear varios pools de usuarios según las necesidades de tu aplicación.
+- **User Pool existente:** Con `existing_user_pool_id` el módulo no crea el pool ni el dominio y crea clientes, resource servers e identity providers sobre un pool que gestiona otro stack.
 - **Configuración de Dominio:** Asigna a cada pool su propio dominio (utilizando el dominio predeterminado de Cognito o uno personalizado mediante un certificado ACM).
 - **Clientes Asociados:** Define múltiples clientes para cada pool, configurando flujos OAuth, scopes, URLs de callback y logout.
 - **Public Clients:** Soporte nativo para clientes públicos (SPA, mobile) con defaults seguros: `prevent_user_existence_errors`, `enable_token_revocation` y `auth_session_validity`.
-- **Proveedores Federados Opcionales:** Habilita la autenticación a través de proveedores externos (por ejemplo, Google y Facebook) de forma opcional.
+- **Proveedores Federados Opcionales:** Habilita la autenticación a través de proveedores externos (por ejemplo, Google y Facebook) de forma opcional. Para OIDC, SAML y otros se pasa `provider_details` tal cual.
+- **Grupos de usuarios:** Crea grupos (`aws_cognito_user_group`) opcionales en cada pool (también en pools existentes), con descripción, precedencia y rol IAM existente.
 - **Resource Servers:** Configura servidores de recursos con scopes personalizados para proteger APIs.
 - **Lambda Triggers:** Configura funciones Lambda para personalizar el flujo de autenticación (pre-registro, post-confirmación, migración de usuarios, etc.).
 - **Pre Token Generation V2/V3:** Soporte para personalización de access tokens mediante `pre_token_generation_config` con versiones V2_0 y V3_0 (requiere plan Essentials o Plus).
@@ -27,6 +29,15 @@ El módulo cuenta con la siguiente estructura:
 
 ```bash
 cloudops-ref-repo-aws-cognito-terraform/
+├── tests/
+│   ├── compat.tftest.hcl
+│   ├── existing_user_pool.tftest.hcl
+│   ├── groups_compat.tftest.hcl
+│   ├── idp_compat.tftest.hcl
+│   ├── idp_provider_details.tftest.hcl
+│   ├── sensitive_caller/            (módulo auxiliar de las pruebas)
+│   ├── sensitive_caller_custom/     (módulo auxiliar de las pruebas)
+│   └── user_groups.tftest.hcl
 └── sample/
     ├── main.tf
     ├── outputs.tf
@@ -188,7 +199,9 @@ module "cognito" {
 | [aws_cognito_user_pool_client.client](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cognito_user_pool_client) | resource |
 | [aws_cognito_user_pool_domain.domain](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cognito_user_pool_domain) | resource |
 | [aws_cognito_identity_provider.identity](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cognito_identity_provider) | resource |
+| [aws_cognito_identity_provider.identity_custom](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cognito_identity_provider) | resource |
 | [aws_cognito_resource_server.resource_server](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cognito_resource_server) | resource |
+| [aws_cognito_user_group.group](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cognito_user_group) | resource |
 
 ## 📌 Variables
 
@@ -213,17 +226,18 @@ Contiene la configuración para cada Cognito User Pool. Cada entrada del mapa de
 
 ```hcl
 object({
-  name                     = string         // Nombre del Cognito User Pool.
-  alias_attributes         = list(string)   // Lista de atributos alias permitidos (ejemplo: ["email"]).
-  auto_verified_attributes = list(string)   // Lista de atributos a verificar automáticamente (ejemplo: ["email"] o ["email", "phone_number"]).
-  password_policy = object({                  // Configuración de la política de contraseñas.
+  existing_user_pool_id    = optional(string, null) // (Opcional) ID de un User Pool que ya existe. Si se define, el módulo no crea el pool ni el dominio (ver "Usar un User Pool existente").
+  name                     = optional(string, null)       // Nombre del Cognito User Pool. Obligatorio si no se define existing_user_pool_id.
+  alias_attributes         = optional(list(string), null) // Lista de atributos alias permitidos (ejemplo: ["email"]). Opcional; con existing_user_pool_id no se admite.
+  auto_verified_attributes = optional(list(string), null) // Lista de atributos a verificar automáticamente (ejemplo: ["email"] o ["email", "phone_number"]). Opcional; con existing_user_pool_id no se admite.
+  password_policy = optional(object({         // Configuración de la política de contraseñas. Obligatorio si no se define existing_user_pool_id.
     minimum_length    = number,               // Número mínimo de caracteres.
     require_lowercase = bool,                 // Se requiere al menos una letra minúscula.
     require_numbers   = bool,                 // Se requiere al menos un número.
     require_symbols   = bool,                 // Se requiere al menos un símbolo.
     require_uppercase = bool                  // Se requiere al menos una letra mayúscula.
-  })
-  domain          = string                   // Prefijo para el dominio del pool (por ejemplo, "pool1-miapp" se convierte en pool1-miapp.auth.<region>.amazoncognito.com).
+  }), null)
+  domain          = optional(string, null)   // Obligatorio si no se define existing_user_pool_id. Prefijo para el dominio del pool (por ejemplo, "pool1-miapp" se convierte en pool1-miapp.auth.<region>.amazoncognito.com).
   certificate_arn = optional(string, null)   // (Opcional) ARN del certificado ACM para dominios personalizados. Omitir o null para usar el dominio predeterminado.
   clients = map(object({                      // Configuración de los clientes (app clients) asociados al pool.
     name                         = string,    // Nombre del cliente.
@@ -248,12 +262,14 @@ object({
     }), {})
   }))
   federated_identity_providers = optional(map(object({  // (Opcional) Configuración de proveedores de identidad federados.
-    provider_type     = string,            // Tipo de proveedor (ejemplo: "Google" o "Facebook").
+    provider_type     = string,            // Tipo de proveedor (ejemplo: "Google", "Facebook", "OIDC" o "SAML").
     provider_name     = string,            // Nombre que se usará en Cognito (ejemplo: "Google").
-    client_id         = string,            // Client ID obtenido al registrar la aplicación en el proveedor.
-    client_secret     = string,            // Client Secret correspondiente.
-    authorize_scopes  = string,            // Scopes autorizados (ejemplo: "email profile").
-    attribute_mapping = map(string)        // Mapeo de atributos entre el proveedor y Cognito.
+    client_id         = optional(string, null),  // Client ID obtenido al registrar la aplicación en el proveedor. Obligatorio si no se define provider_details.
+    client_secret     = optional(string, null),  // Client Secret correspondiente. Obligatorio si no se define provider_details.
+    authorize_scopes  = optional(string, null),  // Scopes autorizados (ejemplo: "email profile"). Obligatorio si no se define provider_details.
+    attribute_mapping = optional(map(string), null),  // Mapeo de atributos entre el proveedor y Cognito.
+    provider_details  = optional(map(string), null),  // Detalles del proveedor, se usan tal cual (ver "Identity providers OIDC y SAML"). No se combina con client_id, client_secret ni authorize_scopes.
+    idp_identifiers   = optional(list(string), null)  // Identificadores del proveedor (por ejemplo, dominios de email para SAML).
   })), {})  // Valor por defecto: mapa vacío.
   resource_servers = optional(map(object({   // (Opcional) Configuración de servidores de recursos para APIs.
     identifier = string,                     // Identificador único del servidor de recursos.
@@ -263,6 +279,12 @@ object({
       scope_description = string             // Descripción del scope.
     })), {})
   })), {})
+  user_groups = optional(map(object({        // (Opcional) Grupos de usuarios del pool.
+    name        = string,                    // Nombre del grupo (único dentro del pool).
+    description = optional(string, null),    // Descripción del grupo.
+    precedence  = optional(number, null),    // Precedencia (entero >= 0); menor valor = mayor prioridad.
+    role_arn    = optional(string, null)     // ARN de un rol IAM existente asociado al grupo (el módulo no crea roles).
+  })), {})  // Valor por defecto: mapa vacío (no se crean grupos).
   admin_create_user_config = optional(object({     // (Opcional) Configuración de creación de usuarios.
     allow_admin_create_user_only = optional(bool, false) // true: solo administradores pueden crear usuarios (deshabilita auto-registro).
   }), null)  // Valor por defecto: null (se usa el default de AWS, auto-registro permitido).
@@ -286,6 +308,113 @@ object({
     lambda_version = string                        // Versión del evento: "V1_0", "V2_0" o "V3_0".
   }), null)  // Requiere plan Essentials o Plus. Valor por defecto: null.
 })
+```
+
+### 🔹 Usar un User Pool existente
+
+Cuando el User Pool lo crea otro stack (u otro equipo) y solo necesitás agregarle app clients, resource servers o identity providers, definí `existing_user_pool_id` en la entrada. El módulo no crea `aws_cognito_user_pool` ni `aws_cognito_user_pool_domain` para esa entrada y cuelga `clients`, `resource_servers` y `federated_identity_providers` de ese ID.
+
+```hcl
+user_pools = {
+  externo = {
+    existing_user_pool_id = "us-east-1_AbCdEf123"
+
+    clients = {
+      m2m = {
+        name                 = "demo-m2m"
+        generate_secret      = true
+        allowed_oauth_flows  = ["client_credentials"]
+        allowed_oauth_scopes = ["demo-api/read"]
+        callback_urls        = []
+        logout_urls          = []
+      }
+    }
+
+    resource_servers = {
+      api = {
+        identifier = "demo-api"
+        name       = "Demo API"
+        scopes = {
+          read = { scope_name = "read", scope_description = "Lectura" }
+        }
+      }
+    }
+  }
+}
+```
+
+- Las claves de `for_each` no cambian (`<pool>_<cliente>`, etc.) ni dependen de que el pool lo cree el módulo.
+- Una entrada con `existing_user_pool_id` **no admite** `name`, `alias_attributes`, `auto_verified_attributes`, `password_policy`, `domain`, `certificate_arn`, `admin_create_user_config`, `user_attribute_update_settings`, `lambda_config` ni `pre_token_generation_config`: describen un pool que el módulo no gestiona y se descartarían en silencio, así que la validación los rechaza. Una entrada sin `existing_user_pool_id` exige `name`, `password_policy` y `domain` (el provider ya exigía `name` y `domain`, y `password_policy` se usaba sin valor por defecto); `alias_attributes` y `auto_verified_attributes` siguen siendo opcionales.
+- `existing_user_pool_id` debe conocerse en el plan (literal, variable o data source). Si es un atributo de un recurso creado en el mismo apply, el plan falla con `Invalid for_each argument`.
+- El módulo no valida que el pool exista ni que no tenga ya un cliente o proveedor con el mismo nombre.
+- El output `user_pool_ids` incluye el ID recibido; `user_pool_arns` y `user_pool_domains` solo incluyen pools creados por el módulo.
+
+### 🔹 Grupos de usuarios (`user_groups`)
+
+```hcl
+user_pools = {
+  my-pool = {
+    # ... configuración del pool (o existing_user_pool_id) ...
+    user_groups = {
+      admins = {
+        name        = "admins"
+        description = "Administradores"
+        precedence  = 1
+        role_arn    = "arn:aws:iam::123456789012:role/demo-admins" # rol existente; el módulo no crea roles
+      }
+      readers = { name = "readers" }
+    }
+  }
+}
+```
+
+- Las claves de `for_each` son `<pool>_<grupo>`, igual que en clientes, identity providers y resource servers. Si dos combinaciones producen la misma clave (por ejemplo, pool `a_b` + grupo `c` y pool `a` + grupo `b_c`), Terraform falla con "Duplicate object key".
+- Se validan `precedence` (entero >= 0) y que los `name` sean únicos dentro de cada pool.
+- Funciona también con `existing_user_pool_id`: los grupos se crean en el pool existente.
+
+### 🔹 Identity providers OIDC y SAML (`provider_details`)
+
+`client_id`, `client_secret` y `authorize_scopes` alcanzan para Google o Facebook, pero no para OIDC ni SAML, que necesitan otras claves (`oidc_issuer`, `attributes_request_method`, `authorize_url`, `token_url`, `attributes_url`, `jwks_uri`, `MetadataURL`, etc.). Con `provider_details` se pasa el mapa tal cual a `aws_cognito_identity_provider`:
+
+```hcl
+federated_identity_providers = {
+  corp = {
+    provider_type = "OIDC"
+    provider_name = "CorpOidc"
+    provider_details = {
+      client_id                 = "my-client-id"
+      client_secret             = var.oidc_client_secret
+      oidc_issuer               = "https://idp.example.com"
+      attributes_request_method = "GET"
+      authorize_scopes          = "openid email"
+      authorize_url             = "https://idp.example.com/authorize"
+      token_url                 = "https://idp.example.com/token"
+      attributes_url            = "https://idp.example.com/userinfo"
+      jwks_uri                  = "https://idp.example.com/jwks"
+    }
+    attribute_mapping = { email = "email" }
+  }
+  corp_saml = {
+    provider_type    = "SAML"
+    provider_name    = "CorpSaml"
+    provider_details = { MetadataURL = "https://idp.example.com/metadata" }
+    idp_identifiers  = ["example.com"]
+  }
+}
+```
+
+- Cada proveedor define `provider_details` **o bien** `client_id`, `client_secret` y `authorize_scopes`; combinarlos se rechaza (los campos estructurados se descartarían en silencio). `provider_details` no puede ser un mapa vacío. Un proveedor estructurado con alguno de los tres en `null` explícito también se rechaza (el API de Cognito exige esas tres claves para Google, Facebook y LoginWithAmazon).
+- Los proveedores con `provider_details` se crean con el recurso `aws_cognito_identity_provider.identity_custom` (claves `<pool>_<proveedor>`, como en `identity`) y su `provider_details` se marca como **sensible** (puede incluir `client_secret`): se muestra como `(sensitive value)` en planes. Se marca el mapa completo, no solo el secreto.
+- Los proveedores estructurados (Google, Facebook) siguen en `aws_cognito_identity_provider.identity` sin cambios. Su `provider_details` **no** se marca como sensible: hacerlo cambiaría el plan de quien ya los usa (Terraform muestra una actualización in-place solo por cambiar la marca).
+- `attribute_mapping` pasa a ser opcional e `idp_identifiers` se acepta en ambos tipos de proveedor.
+- Para no exponer el secreto en el código, pasalo desde una variable marcada `sensitive = true`: funciona tanto en `provider_details` como en `client_secret` (cubierto por tests con un módulo llamador que usa una variable sensible).
+- Migrar un proveedor ya creado de la forma estructurada a `provider_details` cambia su dirección (`identity["k"]` pasa a `identity_custom["k"]`); sin ayuda Terraform haría destroy y create con el mismo `provider_name`. Usá un `moved` en el root del consumidor:
+
+```hcl
+moved {
+  from = module.cognito.aws_cognito_identity_provider.identity["pool_corp"]
+  to   = module.cognito.aws_cognito_identity_provider.identity_custom["pool_corp"]
+}
 ```
 
 ### 🔹 Lambda Triggers disponibles
@@ -338,10 +467,11 @@ user_pools = {
 
 | **Nombre**          | **Descripción** | **Sensible** |
 |--------------------------|-----------------------------------------------------------------------------------------------------------|---|
-| user_pool_ids            | IDs de los Cognito User Pools creados. | No |
-| user_pool_arns           | ARNs de los Cognito User Pools creados. Útil para configurar `aws_lambda_permission` con triggers. | No |
-| user_pool_domains        | Dominios configurados para cada User Pool. | No |
+| user_pool_ids            | IDs de los Cognito User Pools de cada entrada: los creados por el módulo y, para las entradas con `existing_user_pool_id`, el ID recibido. | No |
+| user_pool_arns           | ARNs de los Cognito User Pools creados por el módulo. Útil para configurar `aws_lambda_permission` con triggers. No incluye entradas con `existing_user_pool_id`. | No |
+| user_pool_domains        | Dominios configurados para cada User Pool creado por el módulo. No incluye entradas con `existing_user_pool_id`. | No |
 | user_pool_client_ids     | IDs de los clientes (app clients) creados para cada User Pool. | No |
 | user_pool_client_secrets | Secrets de los clientes creados para cada User Pool. | **Sí** |
-| identity_provider_ids    | IDs de los proveedores federados creados (si se han definido en la configuración del pool). | No |
+| identity_provider_ids    | IDs de los proveedores federados creados, estructurados o con `provider_details` (si se han definido en la configuración del pool). | No |
 | resource_server_ids      | IDs de los Resource Servers creados para cada User Pool. | No |
+| user_group_ids           | IDs de los grupos de usuarios creados (si se han definido en la configuración del pool). | No |

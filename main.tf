@@ -1,6 +1,6 @@
 resource "aws_cognito_user_pool" "pool" {
   provider = aws.project
-  for_each = var.user_pools
+  for_each = local.managed_user_pools
 
   name                     = each.value.name
   alias_attributes         = each.value.alias_attributes
@@ -82,12 +82,12 @@ resource "aws_cognito_user_pool_client" "client" {
     refresh_token = each.value.token_validity_units.refresh_token
   }
 
-  depends_on = [aws_cognito_identity_provider.identity]
+  depends_on = [aws_cognito_identity_provider.identity, aws_cognito_identity_provider.identity_custom]
 }
 
 resource "aws_cognito_user_pool_domain" "domain" {
   provider = aws.project
-  for_each = var.user_pools
+  for_each = local.managed_user_pools
 
   domain          = each.value.domain
   user_pool_id    = aws_cognito_user_pool.pool[each.key].id
@@ -102,7 +102,23 @@ resource "aws_cognito_identity_provider" "identity" {
   user_pool_id      = each.value.user_pool_id
   provider_type     = each.value.provider_type
   attribute_mapping = each.value.attribute_mapping
+  idp_identifiers   = each.value.idp_identifiers
   provider_details  = each.value.provider_details
+}
+
+# Identity providers con provider_details libre (OIDC, SAML, etc.). Es un recurso aparte para que
+# provider_details (puede incluir client_secret) se marque como sensible sin cambiar el plan de
+# los identity providers estructurados existentes.
+resource "aws_cognito_identity_provider" "identity_custom" {
+  provider = aws.project
+  for_each = local.identity_providers_custom_map
+
+  provider_name     = each.value.provider_name
+  user_pool_id      = each.value.user_pool_id
+  provider_type     = each.value.provider_type
+  attribute_mapping = each.value.attribute_mapping
+  idp_identifiers   = each.value.idp_identifiers
+  provider_details  = sensitive(each.value.provider_details_custom)
 }
 
 resource "aws_cognito_resource_server" "resource_server" {
@@ -120,4 +136,15 @@ resource "aws_cognito_resource_server" "resource_server" {
       scope_description = scope.value.scope_description
     }
   }
+}
+
+resource "aws_cognito_user_group" "group" {
+  provider = aws.project
+  for_each = local.user_groups_map
+
+  name         = each.value.name
+  user_pool_id = each.value.user_pool_id
+  description  = each.value.description
+  precedence   = each.value.precedence
+  role_arn     = each.value.role_arn
 }

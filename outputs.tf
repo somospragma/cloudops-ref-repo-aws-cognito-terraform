@@ -1,10 +1,10 @@
 output "user_pool_ids" {
-  description = "IDs de los Cognito User Pools creados"
-  value       = { for k, pool in aws_cognito_user_pool.pool : k => pool.id }
+  description = "IDs de los Cognito User Pools de cada entrada: los creados por el módulo y los recibidos en existing_user_pool_id"
+  value       = local.user_pool_ids
 }
 
 output "user_pool_domains" {
-  description = "Dominio configurado para cada User Pool"
+  description = "Dominio configurado para cada User Pool creado por el módulo (las entradas con existing_user_pool_id no aparecen)"
   value       = { for k, domain in aws_cognito_user_pool_domain.domain : k => domain.domain }
 }
 
@@ -21,7 +21,10 @@ output "user_pool_client_secrets" {
 
 output "identity_provider_ids" {
   description = "IDs de los proveedores federados creados (si existen)"
-  value       = { for k, idp in aws_cognito_identity_provider.identity : k => idp.id }
+  value = merge(
+    { for k, idp in aws_cognito_identity_provider.identity : k => idp.id },
+    { for k, idp in aws_cognito_identity_provider.identity_custom : k => idp.id },
+  )
 }
 
 output "resource_server_ids" {
@@ -30,6 +33,11 @@ output "resource_server_ids" {
 }
 
 output "user_pool_arns" {
-  description = "ARNs de los Cognito User Pools creados"
+  description = "ARNs de los Cognito User Pools creados por el módulo (las entradas con existing_user_pool_id no aparecen)"
   value       = { for k, pool in aws_cognito_user_pool.pool : k => pool.arn }
+}
+
+output "user_group_ids" {
+  description = "IDs de los grupos de usuarios creados (si existen)"
+  value       = { for k, group in aws_cognito_user_group.group : k => group.id }
 }
