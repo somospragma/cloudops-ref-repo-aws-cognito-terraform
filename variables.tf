@@ -13,8 +13,9 @@ variable "user_pools" {
       require_symbols   = bool
       require_uppercase = bool
     })
-    domain          = string                 # Dominio para el User Pool (único por pool)
-    certificate_arn = optional(string, null) # ARN del certificado (si se usa dominio personalizado; null para dominio predeterminado)
+    deletion_protection = optional(string, "INACTIVE") # "ACTIVE" impide eliminar el User Pool; "INACTIVE" (default) lo permite
+    domain              = string                       # Dominio para el User Pool (único por pool)
+    certificate_arn     = optional(string, null)       # ARN del certificado (si se usa dominio personalizado; null para dominio predeterminado)
     clients = map(object({
       name                                 = string
       generate_secret                      = bool
@@ -59,6 +60,9 @@ variable "user_pools" {
     user_attribute_update_settings = optional(object({
       attributes_require_verification_before_update = list(string) # Atributos a verificar antes de actualizar: "email" y/o "phone_number"
     }), null)
+    user_pool_add_ons = optional(object({
+      advanced_security_mode = string # "OFF", "AUDIT" o "ENFORCED" (threat protection). AUDIT/ENFORCED requieren plan PLUS del pool (user_pool_tier, provider >= 5.83.0; no expuesto por el piso actual >= 5.32.0)
+    }), null)                         # Valor por defecto: null (no se crea el bloque user_pool_add_ons)
     lambda_config = optional(object({
       pre_sign_up                    = optional(string, null) # ARN de Lambda para pre-registro
       post_confirmation              = optional(string, null) # ARN de Lambda post-confirmación
@@ -77,4 +81,19 @@ variable "user_pools" {
     }), null)                 # Configuración avanzada para personalizar access token (requiere plan Essentials o Plus)
   }))
   default = {}
+
+  validation {
+    condition = alltrue([
+      for k, p in var.user_pools : contains(["ACTIVE", "INACTIVE"], p.deletion_protection)
+    ])
+    error_message = "deletion_protection debe ser \"ACTIVE\" o \"INACTIVE\"."
+  }
+
+  validation {
+    condition = alltrue([
+      for k, p in var.user_pools :
+      p.user_pool_add_ons == null ? true : contains(["OFF", "AUDIT", "ENFORCED"], p.user_pool_add_ons.advanced_security_mode)
+    ])
+    error_message = "user_pool_add_ons.advanced_security_mode debe ser \"OFF\", \"AUDIT\" o \"ENFORCED\"."
+  }
 }

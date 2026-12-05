@@ -5,6 +5,7 @@ resource "aws_cognito_user_pool" "pool" {
   name                     = each.value.name
   alias_attributes         = each.value.alias_attributes
   auto_verified_attributes = each.value.auto_verified_attributes
+  deletion_protection      = each.value.deletion_protection
 
   password_policy {
     minimum_length    = each.value.password_policy.minimum_length
@@ -12,6 +13,13 @@ resource "aws_cognito_user_pool" "pool" {
     require_numbers   = each.value.password_policy.require_numbers
     require_symbols   = each.value.password_policy.require_symbols
     require_uppercase = each.value.password_policy.require_uppercase
+  }
+
+  dynamic "user_pool_add_ons" {
+    for_each = each.value.user_pool_add_ons != null ? [each.value.user_pool_add_ons] : []
+    content {
+      advanced_security_mode = user_pool_add_ons.value.advanced_security_mode
+    }
   }
 
   dynamic "admin_create_user_config" {
@@ -82,7 +90,12 @@ resource "aws_cognito_user_pool_client" "client" {
     refresh_token = each.value.token_validity_units.refresh_token
   }
 
-  depends_on = [aws_cognito_identity_provider.identity]
+  # El resource server debe existir antes que un client que referencie sus scopes
+  # (p. ej. "my-api/read" en allowed_oauth_scopes); si no, Cognito rechaza el client.
+  depends_on = [
+    aws_cognito_identity_provider.identity,
+    aws_cognito_resource_server.resource_server,
+  ]
 }
 
 resource "aws_cognito_user_pool_domain" "domain" {
