@@ -26,6 +26,30 @@ resource "aws_cognito_user_pool" "pool" {
       attributes_require_verification_before_update = user_attribute_update_settings.value.attributes_require_verification_before_update
     }
   }
+  dynamic "schema" {
+    for_each = each.value.schema
+    content {
+      name                     = schema.value.name
+      attribute_data_type      = schema.value.attribute_data_type
+      mutable                  = schema.value.mutable
+      required                 = schema.value.required
+      developer_only_attribute = schema.value.developer_only_attribute
+      dynamic "string_attribute_constraints" {
+        for_each = schema.value.string_attribute_constraints != null ? [schema.value.string_attribute_constraints] : []
+        content {
+          min_length = string_attribute_constraints.value.min_length
+          max_length = string_attribute_constraints.value.max_length
+        }
+      }
+      dynamic "number_attribute_constraints" {
+        for_each = schema.value.number_attribute_constraints != null ? [schema.value.number_attribute_constraints] : []
+        content {
+          min_value = number_attribute_constraints.value.min_value
+          max_value = number_attribute_constraints.value.max_value
+        }
+      }
+    }
+  }
   dynamic "lambda_config" {
     for_each = (each.value.lambda_config != null || each.value.pre_token_generation_config != null) ? [true] : []
     content {

@@ -14,6 +14,19 @@ module "cognito" {
         require_uppercase = true
       }
       domain          = "pool1-app"
+      # Atributos personalizados (opcional). IMPORTANTE: una vez creados no se pueden modificar ni eliminar.
+      # Si el atributo ya existe en el pool (creado desde la consola), declararlo con valores idénticos.
+      schema = [
+        {
+          name                = "tenant_id"   # se expone como custom:tenant_id
+          attribute_data_type = "String"
+          mutable             = true
+          string_attribute_constraints = {
+            min_length = "1"
+            max_length = "64"
+          }
+        }
+      ]
       # certificate_arn solo se necesita si se usa un dominio personalizado
 
       # Proveedores federados (opcional). Si no se definen, no se crean.

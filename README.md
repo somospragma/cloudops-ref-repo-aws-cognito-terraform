@@ -15,6 +15,7 @@ Este módulo de Terraform permite la creación de múltiples **Cognito User Pool
 - **Proveedores Federados Opcionales:** Habilita la autenticación a través de proveedores externos (por ejemplo, Google y Facebook) de forma opcional.
 - **Resource Servers:** Configura servidores de recursos con scopes personalizados para proteger APIs.
 - **Lambda Triggers:** Configura funciones Lambda para personalizar el flujo de autenticación (pre-registro, post-confirmación, migración de usuarios, etc.).
+- **Atributos personalizados:** Declara custom attributes del esquema del user pool mediante `schema` (inmutables una vez creados).
 - **Pre Token Generation V2/V3:** Soporte para personalización de access tokens mediante `pre_token_generation_config` con versiones V2_0 y V3_0 (requiere plan Essentials o Plus).
 
 ---
@@ -269,6 +270,21 @@ object({
   user_attribute_update_settings = optional(object({ // (Opcional) Verificación previa a la actualización de atributos.
     attributes_require_verification_before_update = list(string) // "email" y/o "phone_number"; deben estar en auto_verified_attributes.
   }), null)  // Valor por defecto: null (no se configura).
+  schema = optional(list(object({            // (Opcional) Atributos del esquema del pool (custom attributes).
+    name                     = string,       // Nombre del atributo SIN prefijo "custom:" (se expone como custom:<name>).
+    attribute_data_type      = string,       // "String", "Number", "DateTime" o "Boolean".
+    mutable                  = optional(bool, true)   // (Opcional) Permite modificar el valor. Default: true.
+    required                 = optional(bool, false)  // (Opcional) Atributo obligatorio. Default: false.
+    developer_only_attribute = optional(bool, false)  // (Opcional) Solo modificable vía API administrativa. Default: false.
+    string_attribute_constraints = optional(object({  // (Opcional) Solo para tipo String.
+      min_length = optional(string)
+      max_length = optional(string)
+    }))
+    number_attribute_constraints = optional(object({  // (Opcional) Solo para tipo Number.
+      min_value = optional(string)
+      max_value = optional(string)
+    }))
+  })), [])  // Valor por defecto: lista vacía. Ver advertencia en "Atributos personalizados (schema)".
   lambda_config = optional(object({          // (Opcional) Lambda triggers para personalizar el flujo de autenticación.
     pre_sign_up                    = optional(string, null) // ARN de Lambda ejecutada antes del registro.
     post_confirmation              = optional(string, null) // ARN de Lambda ejecutada después de la confirmación.
@@ -286,6 +302,33 @@ object({
     lambda_version = string                        // Versión del evento: "V1_0", "V2_0" o "V3_0".
   }), null)  // Requiere plan Essentials o Plus. Valor por defecto: null.
 })
+```
+
+### 🔹 Atributos personalizados (schema)
+
+El campo `schema` declara los atributos del esquema del user pool.
+
+> ⚠️ **Los atributos del esquema no se pueden modificar ni eliminar una vez creados.** Cognito solo permite agregarlos. Quitar o cambiar uno de un pool existente falla con `cannot modify or remove schema items`.
+
+- Si un atributo se creó desde la consola, declararlo aquí con **valores idénticos** (`name`, `attribute_data_type`, `mutable`, `required`, `developer_only_attribute` y constraints). Cualquier diferencia hace que el provider intente actualizar el esquema y falle con el error anterior.
+- `name` se escribe sin el prefijo `custom:`.
+- `string_attribute_constraints` solo aplica a `String` y `number_attribute_constraints` solo a `Number`.
+- Para un pool nuevo, agregar atributos es seguro, pero quedan permanentes.
+- Para atributos estándar (`email`, `name`, etc.) declarar solo los que se necesiten; deben coincidir con la configuración del pool.
+- No usar `ignore_changes = [schema]` como solución: oculta diferencias reales.
+
+```hcl
+schema = [
+  {
+    name                = "tenant_id"
+    attribute_data_type = "String"
+    mutable             = true
+    string_attribute_constraints = {
+      min_length = "1"
+      max_length = "64"
+    }
+  }
+]
 ```
 
 ### 🔹 Lambda Triggers disponibles
