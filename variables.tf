@@ -59,6 +59,21 @@ variable "user_pools" {
     user_attribute_update_settings = optional(object({
       attributes_require_verification_before_update = list(string) # Atributos a verificar antes de actualizar: "email" y/o "phone_number"
     }), null)
+    schema = optional(list(object({
+      name                     = string                # Nombre del atributo SIN el prefijo "custom:" (para atributos custom)
+      attribute_data_type      = string                # "String", "Number", "DateTime" o "Boolean"
+      mutable                  = optional(bool, true)  # Si el valor puede modificarse después de creado el usuario
+      required                 = optional(bool, false) # Si el atributo es obligatorio en el registro
+      developer_only_attribute = optional(bool, false) # Si solo el desarrollador (API admin) puede modificarlo
+      string_attribute_constraints = optional(object({
+        min_length = optional(string)
+        max_length = optional(string)
+      }))
+      number_attribute_constraints = optional(object({
+        min_value = optional(string)
+        max_value = optional(string)
+      }))
+    })), []) # Atributos del esquema. IMPORTANTE: no se pueden modificar ni eliminar una vez creados.
     lambda_config = optional(object({
       pre_sign_up                    = optional(string, null) # ARN de Lambda para pre-registro
       post_confirmation              = optional(string, null) # ARN de Lambda post-confirmación
@@ -77,4 +92,42 @@ variable "user_pools" {
     }), null)                 # Configuración avanzada para personalizar access token (requiere plan Essentials o Plus)
   }))
   default = {}
+
+  validation {
+    condition = alltrue(flatten([
+      for pool in values(var.user_pools) : [
+        for attr in pool.schema : contains(["String", "Number", "DateTime", "Boolean"], attr.attribute_data_type)
+      ]
+    ]))
+    error_message = "schema[*].attribute_data_type debe ser uno de: String, Number, DateTime, Boolean."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for pool in values(var.user_pools) : [
+        for attr in pool.schema : !(attr.string_attribute_constraints != null && attr.number_attribute_constraints != null)
+      ]
+    ]))
+    error_message = "Un atributo de schema no puede definir string_attribute_constraints y number_attribute_constraints a la vez."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for pool in values(var.user_pools) : [
+        for attr in pool.schema : (
+          (attr.string_attribute_constraints == null || attr.attribute_data_type == "String") &&
+          (attr.number_attribute_constraints == null || attr.attribute_data_type == "Number")
+        )
+      ]
+    ]))
+    error_message = "string_attribute_constraints solo aplica a atributos String y number_attribute_constraints solo a atributos Number."
+  }
+
+  validation {
+    condition = alltrue([
+      for pool in values(var.user_pools) :
+      length(distinct([for attr in pool.schema : attr.name])) == length(pool.schema)
+    ])
+    error_message = "Los nombres de los atributos de schema deben ser únicos dentro de cada user pool."
+  }
 }
